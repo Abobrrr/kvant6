@@ -246,6 +246,8 @@ def disassemble(cart: Cartridge) -> str:
                 formatted_args.append(str(val))
 
         line = f"  {pc:04X}  {name:<8}{', '.join(formatted_args)}"
+        if name == 'PRINTS':
+            line += f"    ; {repr(cart.consts[args[0]])}"
         lines.append(line)
 
         pc = next_pc
