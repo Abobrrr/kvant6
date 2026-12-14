@@ -339,12 +339,15 @@ class Heap:
         vm передаётся, чтобы сборщик мог спросить у машины корни (vm.roots())
         и номер текущей команды (vm.steps) для графика.
         """
-        # TODO 4.3  Проверить n (число, 1…4096), создать HeapObject, обновить
-        #           used / peak / allocated, добавить в self.objects,
-        #           записать в self.log (vm.steps, self.used, 'alloc').
-        # TODO 6.3  Перед созданием: если не no_limit и used + (n+1) > capacity —
-        #           self.collect(vm); если места всё равно нет — VMError('OUT OF MEMORY').
-        raise NotImplementedError('Глава 4: Heap.alloc')
+        if n < 1 or n > 4096:
+            raise VMError('неверный размер массива')
+        obj = HeapObject(n, fill)
+        self.used += n + 1
+        self.peak = max(self.used, self.peak)
+        self.allocated += 1
+        self.objects.append(obj)
+        self.log.append((vm.steps, self.used, 'alloc'))
+        return obj
 
     def collect(self, vm):
         """Сборка мусора «пометка и очистка» (mark & sweep). Глава 6."""
@@ -542,7 +545,7 @@ class VM:
         a = self.pop()
 
     def op_dup(self, args):
-        a = self.pop_int()
+        a = self.pop()
         self.push(a)
         self.push(a)
 
@@ -582,9 +585,16 @@ class VM:
         self.push(wrap32(-a))
 
     def op_eq(self, args):
-        b = self.pop_int()          # вершина — второй операнд!
-        a = self.pop_int()
-        self.push(1 if a == b else 0)
+        b = self.pop()
+        a = self.pop()
+        a_is_ref = isinstance(a, HeapObject)
+        b_is_ref = isinstance(b, HeapObject)
+        if a_is_ref and b_is_ref:
+            self.push(1 if a is b else 0)
+        elif a_is_ref or b_is_ref:
+            self.push(0)
+        else:
+            self.push(1 if a == b else 0)
 
     def op_lt(self, args):
         b = self.pop_int()          # вершина — второй операнд!
@@ -610,7 +620,7 @@ class VM:
         n = args[0]
         if n >= 16:
             raise VMError(f'нет такой локальной L[{n}]')
-        self.frame.locals[n] = self.pop_int()
+        self.frame.locals[n] = self.pop()
 
     def op_gload(self, args):
         n = args[0]
@@ -622,18 +632,18 @@ class VM:
         n = args[0]
         if n >= len(self.globals):
             raise VMError(f'нет такой глобальной G[{n}]')
-        self.globals[n] = self.pop_int()
+        self.globals[n] = self.pop()
 
     def op_jmp(self, args):
         self.pc = args[0]
 
     def op_jz(self, args):
-        a = self.pop_int()  # снимаем значение со стека
+        a = self.pop()  # снимаем значение со стека
         if a == 0:
             self.pc = args[0]  # переходим по адресу
 
     def op_jnz(self, args):
-        a = self.pop_int()
+        a = self.pop()
         if a != 0:
             self.pc = args[0]
 
@@ -648,7 +658,82 @@ class VM:
         if a == 0:
             raise VMError(f'ASSERT {args[0]} не выполнен')
 
-    #   op_call, op_ret, op_new, op_getf, op_setf, op_len, op_meminfo, op_pix (глава 4)
+    #4 глава
+    def op_call(self, args):
+        addr = args[0]
+        n = args[1]
+        values = [self.pop() for _ in range(n)]
+        values.reverse()
+        f = Frame(ret=self.pc, base=len(self.stack))
+        for i in range(n):
+            f.locals[i] = values[i]
+        if len(self.frames) >= FRAME_LIMIT:
+            raise VMError('переполнение стека кадров (слишком глубокая рекурсия)')
+        self.frames.append(f)
+        self.pc = addr
+
+    def op_ret(self, args):
+        if len(self.frames) <= 1:
+            raise VMError('RET из главной программы')
+        v = self.pop()
+        f = self.frame
+        del self.stack[f.base:]
+        self.frames.pop()
+        self.pc = f.ret
+        self.push(v)
+
+    def pop_ref(self):
+        v = self.pop()
+        if not isinstance(v, HeapObject):
+            raise VMError('ожидалась ссылка')
+        if not v.alive:
+            raise VMError('обращение к освобождённому объекту')
+        return v
+
+    def op_new(self, args):
+        n = self.pop_int()
+        obj = self.heap.alloc(n, self)
+        self.push(obj)
+
+    def op_getf(self, args):
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if not (0 <= i < len(ref.items)):
+            raise VMError('индекс вне границ')
+        self.push(ref.items[i])
+
+    def op_setf(self, args):
+        v = self.pop()
+        i = self.pop_int()
+        ref = self.pop_ref()
+        if not (0 <= i < len(ref.items)):
+            raise VMError('индекс вне границ')
+        ref.items[i] = v
+
+    def op_len(self, args):
+        ref = self.pop_ref()
+        self.push(len(ref.items))
+
+    def op_meminfo(self, args):
+        kind = args[0]
+        if kind == 0:
+            self.push(self.heap.gc_count)
+        elif kind == 1:
+            self.push(self.heap.used)
+        elif kind == 2:
+            self.push(self.heap.peak)
+        elif kind == 3:
+            self.push(self.heap.capacity)
+        else:
+            raise VMError(f'неизвестный MEMINFO {kind}')
+
+    def op_pix(self, args):
+        c = self.pop_int()
+        y = self.pop_int()
+        x = self.pop_int()
+        if not (0 <= x < 32 and 0 <= y < 32):
+            raise VMError('выход за пределы экрана')
+        self.screen[y][x] = c
 
 
     # ── ГЛАВА 6: корни ──────────────────────────────────────────────────
