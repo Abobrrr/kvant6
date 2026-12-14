@@ -351,6 +351,14 @@ class Heap:
         """
         if n < 1 or n > 4096:
             raise VMError('неверный размер массива')
+
+        #Проверка места и сборка
+        if not self.no_limit:
+            if self.used + (n + 1) > self.capacity:
+                self.collect(vm)
+                if self.used + (n + 1) > self.capacity:
+                    raise VMError('OUT OF MEMORY')
+
         obj = HeapObject(n, fill)
         self.used += n + 1
         self.peak = max(self.used, self.peak)
@@ -361,13 +369,29 @@ class Heap:
 
     def collect(self, vm):
         """Сборка мусора «пометка и очистка» (mark & sweep). Глава 6."""
-        # TODO 6.2  1) gc_count += 1, запись в log (vm.steps, used, 'gc_before')
-        #           2) пометка: обойти всё достижимое из vm.roots()
-        #              (без рекурсии Python — используйте список-«очередь дел»)
-        #           3) очистка: непомеченные -> alive = False, вернуть их слоты,
-        #              помеченным снять пометку
-        #           4) запись в log (vm.steps, used, 'gc_after')
-        raise NotImplementedError('Глава 6: Heap.collect')
+        self.gc_count += 1
+        self.log.append((vm.steps, self.used, 'gc_before'))
+        todo = [v for v in vm.roots() if isinstance(v, HeapObject)]           #pometka
+        while todo:
+            obj = todo.pop()
+            if obj.marked:
+                continue
+            obj.marked = True
+            for item in obj.items:
+                if isinstance(item, HeapObject):
+                    todo.append(item)
+
+        survivors = []            #ochistka
+        for obj in self.objects:
+            if obj.marked:
+                obj.marked = False
+                survivors.append(obj)
+            else:
+                obj.alive = False
+                self.freed += 1
+                self.used -= (len(obj.items) + 1)
+        self.objects = survivors
+        self.log.append((vm.steps, self.used, 'gc_after'))
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -750,9 +774,10 @@ class VM:
     def roots(self):
         """Все значения, с которых сборщик начинает обход:
         стек операндов, локальные ВСЕХ кадров, глобальные."""
-        # TODO 6.1  Удобно сделать генератором:  yield from self.stack  и т. д.
-        raise NotImplementedError('Глава 6: VM.roots')
-
+        yield from self.stack
+        for f in self.frames:
+            yield from f.locals
+        yield from self.globals
 
 def _short(v):
     return f'obj[{len(v.items)}]' if isinstance(v, HeapObject) else str(v)
