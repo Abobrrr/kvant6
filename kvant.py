@@ -298,8 +298,18 @@ def java_mod(a: int, b: int) -> int:
 #
 # Пока команды нет в словаре, машина честно останавливается на ней
 # с ошибкой «неизвестная команда 0x40».
+def x1(a,b):
+    return wrap32(a ^ b)
 
-HIDDEN = {}
+def x2(a,b):
+    return wrap32(a << (b & 31))
+
+def x3(a,b):
+    unsigned_a = a & 0xFFFFFFFF
+    result = unsigned_a >> (b & 31)
+    return wrap32(result)
+
+HIDDEN = {'X1': x1, 'X2': x2, 'X3': x3}
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -550,8 +560,8 @@ class VM:
         self.push(a)
 
     def op_swap(self, args):
-        b = self.pop_int()          # вершина — второй операнд!
-        a = self.pop_int()
+        b = self.pop()          # вершина — второй операнд!
+        a = self.pop()
         self.push(b)
         self.push(a)
 
