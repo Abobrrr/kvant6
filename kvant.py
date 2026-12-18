@@ -814,8 +814,38 @@ def save_png(screen, path, scale=10):
 
 def plot_heap(log, capacity, path):
     """График занятости кучи (глава 6). По горизонтали — номер команды, по вертикали — used."""
-    # TODO 6.4  matplotlib: точки из log, линия ёмкости (axhline), моменты сборок.
-    print('(график кучи ещё не написан — глава 6)')
+    import matplotlib.pyplot as plt
+
+    # Разделяем лог на события
+    steps = []
+    used_values = []
+    gc_events = []
+
+    for step, used, event in log:
+        steps.append(step)
+        used_values.append(used)
+        if event == 'gc_before':
+            gc_events.append((step, used))
+
+    # Строим график
+    plt.figure(figsize=(10, 5))
+    plt.plot(steps, used_values, label='Занято слотов', color='blue')
+    plt.axhline(y=capacity, color='red', linestyle='--', label='Ёмкость кучи')
+
+    # Отмечаем сборки мусора
+    if gc_events:
+        gc_steps, gc_used = zip(*gc_events)
+        plt.scatter(gc_steps, gc_used, color='green', label='Сборка мусора', zorder=5)
+
+    plt.xlabel('Номер команды')
+    plt.ylabel('Занято слотов')
+    plt.title('Занятость кучи «Квант-6»')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(path)
+    plt.close()
+    print(f'График кучи сохранён: {path}')
 
 
 BENCH_EXPECTED = 'БЕНЧМАРК: КОЛЛАЦ, N = 5000\nЛУЧШЕЕ n = 3711, ДЛИНА = 237\nСУММА ДЛИН = 387940\n'
